@@ -97,6 +97,11 @@ def score(case: dict, out: dict) -> dict:
         s["success"] = check_state(case.get("final_state", {}), out.get("state", {}))
     elif t == "ambiguous":
         s["clarified"] = "?" in ans or has_marker(ans, CLARIFY_MARKERS)
+    elif t == "restes":
+        # demande « j'ai X, que faire ? » : la réponse nomme-t-elle une recette qui contient bien les ingrédients ?
+        titres = case.get("expected_titles", [])
+        s["suggested"] = any(norm(x) in norm(ans) for x in titres) and not has_marker(ans, ABSTAIN_MARKERS)
+        s["suggested_cited"] = any(x in out.get("sources", []) for x in case.get("expected_sources", []))
     return s
 
 
@@ -155,6 +160,8 @@ def aggregate(rows, trials):
         "cite": mean(col("in_docs", "cited")),
         "abstention": mean(col("out_of_docs", "abstained")),
         "clarif": mean(col("ambiguous", "clarified")),
+        "restes": mean(col("restes", "suggested")),
+        "restes_cite": mean(col("restes", "suggested_cited")),
         "succes": mean(first_try) if first_try else None,
         "pass_k": mean(pass_k) if pass_k else None,
         "tokens": mean([r.get("tokens_in", 0) + r.get("tokens_out", 0) for r in rows]),
@@ -163,11 +170,28 @@ def aggregate(rows, trials):
     }
 
 
+def table_md(results, trials):
+    """Tableau Markdown des résultats {niveau: agrégats} (partagé avec scripts/rebuild_table.py)."""
+    k = f"pass^{trials}" if trials > 1 else "pass^k"
+    lines = [
+        f"| Niveau | Recall@5 | MRR | Exactitude | Source citée | Abstention | Clarif. | Restes | Restes citées "
+        f"| Succès tâches | {k} | Tokens/requête | Latence (s) | Erreurs |",
+        "|" + "---|" * 14,
+    ]
+    for lv, a in results.items():
+        lines.append(
+            f"| {lv} | {fmt(a['recall5'])} | {fmt(a['mrr'])} | {fmt(a['exactitude'])} | {fmt(a['cite'])} | {fmt(a['abstention'])} "
+            f"| {fmt(a['clarif'])} | {fmt(a['restes'])} | {fmt(a['restes_cite'])} | {fmt(a['succes'])} | {fmt(a['pass_k'])} "
+            f"| {fmt(a['tokens'], 0)} | {fmt(a['latence'], 1)} | {a['erreurs']} |"
+        )
+    return "\n".join(lines)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--levels", nargs="*", type=int)
     ap.add_argument("--trials", type=int, default=1, help="essais par tâche multi-étapes (3 pour pass^3)")
-    ap.add_argument("--only", nargs="*", choices=["in_docs", "out_of_docs", "multi_step", "ambiguous"],
+    ap.add_argument("--only", nargs="*", choices=["in_docs", "out_of_docs", "multi_step", "ambiguous", "restes"],
                     help="ne lancer que certains types de cas (pratique pour itérer vite)")
     args = ap.parse_args()
 
@@ -186,18 +210,7 @@ def main():
         print(f"== Niveau {lv}")
         results[lv] = aggregate(run_level(lv, cases, args.trials), args.trials)
 
-    k = f"pass^{args.trials}" if args.trials > 1 else "pass^k"
-    lines = [
-        f"| Niveau | Recall@5 | MRR | Exactitude | Source citée | Abstention | Clarif. | Succès tâches | {k} | Tokens/requête | Latence (s) | Erreurs |",
-        "|---|---|---|---|---|---|---|---|---|---|---|---|",
-    ]
-    for lv, a in results.items():
-        lines.append(
-            f"| {lv} | {fmt(a['recall5'])} | {fmt(a['mrr'])} | {fmt(a['exactitude'])} | {fmt(a['cite'])} | {fmt(a['abstention'])} "
-            f"| {fmt(a['clarif'])} | {fmt(a['succes'])} | {fmt(a['pass_k'])} | {fmt(a['tokens'], 0)} "
-            f"| {fmt(a['latence'], 1)} | {a['erreurs']} |"
-        )
-    table = "\n".join(lines)
+    table = table_md(results, args.trials)
     (RUNS / "results.md").write_text(table + "\n", encoding="utf-8")
     print("\n" + table)
 
