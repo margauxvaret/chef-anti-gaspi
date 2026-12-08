@@ -157,16 +157,17 @@ def _nettoyer_conseil(texte):
     return " ".join(gardes)
 
 
-def _deleguer(question):
-    out = dict(importlib.import_module("src.level2").answer(question))
+def _deleguer(question, state=None):
+    niveau2 = importlib.import_module("src.level2")
+    out = dict(niveau2.answer(question, state) if state else niveau2.answer(question))
     out["steps"] = [{"niveau3": "question déléguée au niveau 2"}] + list(out.get("steps") or [])
     return out
 
 
-def answer(question: str) -> dict:
+def answer(question: str, state: dict = None) -> dict:
     t0 = time.time()
     if not est_restes(question):
-        return _deleguer(question)
+        return _deleguer(question, state)
 
     ings = ingredients(question)
     recettes = classer(ings)
